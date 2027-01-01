@@ -32,6 +32,13 @@ class Client extends EventEmitter {
     if (this.auth.clientId === 'no-browser') {
       throw new Error('Failed to launch the browser process');
     }
+    // "slow-browser*" takes 500 ms to launch. Until then there is no browser to close, as in the library.
+    if (this.auth.clientId.startsWith('slow-browser')) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    console.log(`[stub] opened ${this.auth.clientId}`);
+    this.pupBrowser = { close: () => console.log(`[stub] closed ${this.auth.clientId}`) };
+    this.pupPage = new EventEmitter();
     this.timer = setTimeout(() => this.start(), this.auth.clientId === 'slow-qr' ? 11000 : 50);
   }
 
@@ -56,6 +63,7 @@ class Client extends EventEmitter {
   async destroy() {
     clearTimeout(this.timer);
     await new Promise((resolve) => setTimeout(resolve, 100)); // Closing a browser takes time
+    this.pupBrowser.close();
   }
 }
 

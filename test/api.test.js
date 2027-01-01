@@ -75,6 +75,37 @@ test('a rejected session ID is not kept', async () => {
   assert.equal(status, 404);
 });
 
+test('deleting a session closes a browser that is still launching', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'slow-browser-deleted' });
+
+  const { status } = await server.request('DELETE', '/sessions/slow-browser-deleted');
+  assert.equal(status, 204);
+  await server.waitForOutput(/opened slow-browser-deleted\n[^]*closed slow-browser-deleted\n/);
+});
+
+test('replacing a session closes a launching browser before it opens another', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'slow-browser-replaced' });
+
+  const { status } = await server.request('PUT', '/sessions/slow-browser-replaced', {});
+  assert.equal(status, 200);
+  await server.waitForStatus('slow-browser-replaced', 'qr');
+
+  const events = server.output().match(/(opened|closed) slow-browser-replaced/g);
+  assert.deepEqual(events, [
+    'opened slow-browser-replaced',
+    'closed slow-browser-replaced',
+    'opened slow-browser-replaced',
+  ]);
+});
+
+test('a session whose browser failed to launch can be deleted', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'no-browser' });
+
+  const { status } = await server.request('DELETE', '/sessions/no-browser');
+  assert.equal(status, 204);
+  assert.doesNotMatch(server.output(), /Error destroying session no-browser/);
+});
+
 test('a QR code can be requested again until it expires', async () => {
   await server.request('POST', '/sessions', { sessionId: 'qr' });
 
