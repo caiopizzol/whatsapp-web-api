@@ -63,3 +63,62 @@ test('creating a session returns 201 and deleting it returns an empty 204', asyn
   const deleted = await server.request('DELETE', '/sessions/deleted');
   assert.deepEqual(deleted, { status: 204, body: null });
 });
+
+test('a QR code can be requested again until it expires', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'qr' });
+
+  const first = await server.request('GET', '/sessions/qr/qr');
+  const second = await server.request('GET', '/sessions/qr/qr');
+
+  assert.equal(first.status, 200);
+  assert.equal(first.body.qr, 'stub-qr-1');
+  assert.equal(second.status, 200);
+  assert.equal(second.body.qr, first.body.qr);
+  assert.equal(second.body.expires_at, first.body.expires_at);
+});
+
+test('requests after a QR expires share one new QR', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'expired-qr' });
+  await server.waitForStatus('expired-qr', 'disconnected');
+
+  const responses = await Promise.all([
+    server.request('GET', '/sessions/expired-qr/qr'),
+    server.request('GET', '/sessions/expired-qr/qr'),
+  ]);
+
+  assert.deepEqual(
+    responses.map(({ status, body }) => [status, body.qr]),
+    [
+      [200, 'stub-qr-2'],
+      [200, 'stub-qr-2'],
+    ]
+  );
+});
+
+test('a slow first QR returns 202 and is available on a later request', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'slow-qr' });
+
+  const early = await server.request('GET', '/sessions/slow-qr/qr');
+  assert.equal(early.status, 202);
+  assert.equal(early.body.status, 'initializing');
+
+  const later = await server.request('GET', '/sessions/slow-qr/qr');
+  assert.equal(later.status, 200);
+  assert.equal(later.body.qr, 'stub-qr-1');
+});
+
+test('a browser that fails to launch is reported', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'no-browser' });
+
+  const qr = await server.request('GET', '/sessions/no-browser/qr');
+  assert.deepEqual(qr, { status: 500, body: { error: 'Failed to launch the browser process' } });
+
+  const session = await server.request('GET', '/sessions/no-browser');
+  assert.equal(session.body.status, 'error');
+  assert.equal(session.body.error, 'Failed to launch the browser process');
+});
+
+test('a QR code for a missing session returns 404', async () => {
+  const { status } = await server.request('GET', '/sessions/missing/qr');
+  assert.equal(status, 404);
+});

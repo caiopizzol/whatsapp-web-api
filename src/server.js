@@ -43,25 +43,17 @@ router.get('/sessions/:sessionId', async (req, res) => {
   }
 });
 
-// Get QR code (with 60s timeout handling)
+// Get QR code (202 while there is none yet)
 router.get('/sessions/:sessionId/qr', async (req, res) => {
   const { sessionId } = req.params;
 
   try {
-    // Check if QR is already active (60s window)
-    if (sessionManager.isQRActive(sessionId)) {
-      return res.status(409).json({
-        error: 'QR_ALREADY_ACTIVE',
-        message: 'QR code already generated for this session',
-        retry_after: sessionManager.getQRTimeRemaining(sessionId),
-        help: 'Wait for current QR to expire or scan it',
-      });
-    }
-
-    const result = await sessionManager.generateQR(sessionId);
-    res.json(result);
+    const result = await sessionManager.getQR(sessionId);
+    const done = result.status === 'qr' || result.status === 'ready';
+    res.status(done ? 200 : 202).json(result);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    const status = error.message === 'Session not found' ? 404 : 500;
+    res.status(status).json({ error: error.message });
   }
 });
 

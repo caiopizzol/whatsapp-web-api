@@ -23,7 +23,7 @@ async function runTests() {
     console.log('✅ Session lifecycle passed\n');
 
     // Test 3: QR generation
-    console.log('Test 3: QR generation and timeout');
+    console.log('Test 3: QR generation');
     await testQRGeneration(client);
     console.log('✅ QR generation passed\n');
 
@@ -68,17 +68,17 @@ async function testQRGeneration(client) {
   // Create session
   await client.createSession(sessionId);
 
-  // Get QR (should work first time)
-  const qr = await client.getQR(sessionId);
-  assert(qr.expires_in === 60, 'QR should expire in 60 seconds');
-
-  // Try to get another QR immediately (should fail)
-  try {
-    await client.getQR(sessionId);
-    throw new Error('Should have failed');
-  } catch (e) {
-    assert(e.message.includes('QR_ALREADY_ACTIVE'), 'Should return QR already active error');
+  // Get QR, asking again while the browser is still starting
+  let first = await client.getQR(sessionId);
+  for (let attempt = 0; first.status === 'initializing' && attempt < 12; attempt++) {
+    first = await client.getQR(sessionId);
   }
+  assert(first.status === 'qr', 'Should return a QR code');
+  assert(first.expires_in > 0 && first.expires_in <= 60, 'QR should expire within 60 seconds');
+
+  // Asking again should return the same QR
+  const second = await client.getQR(sessionId);
+  assert(second.qr === first.qr, 'Should return the current QR again');
 
   // Cleanup
   await client.deleteSession(sessionId);

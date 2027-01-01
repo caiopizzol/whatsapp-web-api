@@ -87,40 +87,36 @@ async function main() {
     await client.createSession(sessionId);
     console.log(`Using session: ${sessionId}`);
 
-    // 2. Get QR code
-    console.log('Getting QR code...');
-    const qr = await client.getQR(sessionId);
+    // 2. Show each QR code until one is scanned
+    console.log('Waiting for a QR code...');
+    let shownQR = null;
+    let session = await client.getQR(sessionId);
 
-    if (qr.status === 'qr') {
-      console.log('Scan this QR code:');
-      console.log(qr.qr);
-      console.log(`Expires in ${qr.expires_in} seconds`);
+    while (session.status !== 'ready') {
+      if (session.status === 'qr' && session.qr !== shownQR) {
+        shownQR = session.qr;
+        console.log('Scan this QR code:');
+        console.log(session.qr);
+        console.log(`Expires in ${session.expires_in} seconds`);
 
-      // Display QR in terminal (install qrcode-terminal: npm install qrcode-terminal)
-      try {
-        const qrcode = await import('qrcode-terminal');
-        qrcode.default.generate(qr.qr, { small: true });
-      } catch {
-        console.log('QR Code available - use a QR scanner to display it');
+        // Display QR in terminal (install qrcode-terminal: npm install qrcode-terminal)
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const qrcode = await import('qrcode-terminal');
+          qrcode.default.generate(session.qr, { small: true });
+        } catch {
+          console.log('QR Code available - use a QR scanner to display it');
+        }
       }
-    }
 
-    // 3. Wait for authentication
-    console.log('Waiting for authentication...');
-    let authenticated = false;
-
-    while (!authenticated) {
       // eslint-disable-next-line no-await-in-loop
       await new Promise((resolve) => setTimeout(resolve, 5000));
       // eslint-disable-next-line no-await-in-loop
-      const status = await client.getSession(sessionId);
-      if (status.status === 'ready') {
-        authenticated = true;
-        console.log('Authenticated!', status.info);
-      }
+      session = await client.getQR(sessionId);
     }
+    console.log('Authenticated!', session.info);
 
-    // 4. Send message
+    // 3. Send message
     console.log('Sending message...');
     const result = await client.sendMessage(
       sessionId,

@@ -9,11 +9,13 @@ import { join } from 'path';
 // Get MessageMedia from the same package
 const MessageMedia = pkg.MessageMedia || pkg.default?.MessageMedia;
 
+const QR_LIFETIME_MS = 60000;
+const QR_WAIT_MS = 10000; // How long a request waits for the first QR
+
 export class SessionManager extends EventEmitter {
   constructor() {
     super();
     this.sessions = new Map();
-    this.qrStates = new Map(); // Track QR generation state
     this.verificationCodes = new Map(); // Track verification codes for login
     this.AUTH_DIR = process.env.AUTH_DIR || './.wwebjs_auth';
   }
@@ -76,27 +78,13 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  // Check if QR is currently active (within 60s window)
-  isQRActive(sessionId) {
-    const qrState = this.qrStates.get(sessionId);
-    if (!qrState || !qrState.active) {
-      return false;
-    }
-
-    const elapsed = Date.now() - qrState.timestamp;
-    return elapsed < 60000; // 60 seconds
-  }
-
-  // Get remaining time for active QR
-  getQRTimeRemaining(sessionId) {
-    const qrState = this.qrStates.get(sessionId);
-    if (!qrState || !qrState.active) {
+  // Get seconds until the current QR expires
+  getQRTimeRemaining(session) {
+    if (!session.qr) {
       return 0;
     }
 
-    const elapsed = Date.now() - qrState.timestamp;
-    const remaining = Math.max(0, 60 - Math.floor(elapsed / 1000));
-    return remaining;
+    return Math.max(0, Math.ceil((session.qrExpiresAt - Date.now()) / 1000));
   }
 
   // Create new session
@@ -149,36 +137,68 @@ export class SessionManager extends EventEmitter {
     };
   }
 
-  // Generate QR code with timeout handling
-  async generateQR(sessionId) {
+  // Wait until there is a QR code to return or no reason to expect one
+  waitForQR(session) {
+    const deadline = Date.now() + QR_WAIT_MS;
+
+    return new Promise((resolve) => {
+      const check = () => {
+        const done =
+          session.qr || ['ready', 'error', 'auth_failure', 'disconnected'].includes(session.status);
+
+        if (done || Date.now() >= deadline) {
+          resolve();
+        } else {
+          setTimeout(check, 100);
+        }
+      };
+
+      check();
+    });
+  }
+
+  // Close a disconnected session and start it again
+  async restartSession(session) {
+    console.log(`Restarting disconnected session ${session.id}`);
+
+    if (session.client) {
+      await session.client.destroy().catch(() => {});
+    }
+
+    // Skip if the session was deleted or replaced while its browser closed
+    if (this.sessions.get(session.id) === session) {
+      this.sessions.delete(session.id);
+      await this.createSession(session.id);
+    }
+  }
+
+  // Get the current QR code, or the session status while there is none
+  async getQR(sessionId) {
     let session = this.sessions.get(sessionId);
 
-    // If not in memory, try to load from disk
+    // If not in memory, start it from disk
     if (!session && this.sessionExistsOnDisk(sessionId)) {
-      session = await this.loadSessionFromDisk(sessionId);
+      await this.createSession(sessionId);
+      session = this.sessions.get(sessionId);
     }
 
     if (!session) {
       throw new Error('Session not found');
     }
 
-    // Restart if disconnected (QR expired)
+    // Restart if disconnected (QR expired), once for all requests that arrive meanwhile
     if (session.status === 'disconnected') {
-      console.log(`Restarting disconnected session ${sessionId}`);
-
-      // Clean up old session
-      if (session.client) {
-        await session.client.destroy().catch(() => {});
-      }
-      this.sessions.delete(sessionId);
-      this.qrStates.delete(sessionId);
-
-      // Create fresh session
-      await this.createSession(sessionId);
+      session.restart ||= this.restartSession(session);
+      await session.restart;
       session = this.sessions.get(sessionId);
+
+      if (!session) {
+        throw new Error('Session not found');
+      }
     }
 
-    // If already authenticated, return success
+    await this.waitForQR(session);
+
     if (session.status === 'ready') {
       return {
         status: 'ready',
@@ -187,76 +207,29 @@ export class SessionManager extends EventEmitter {
       };
     }
 
-    // If QR is already active, throw error
-    if (this.isQRActive(sessionId)) {
-      throw new Error('QR generation already in progress');
+    if (session.status === 'error' || session.status === 'auth_failure') {
+      throw new Error(session.error);
     }
 
-    // Mark QR as active
-    this.qrStates.set(sessionId, {
-      active: true,
-      timestamp: Date.now(),
-      qr: null,
-    });
-
-    // Set up QR timeout
-    setTimeout(() => {
-      const qrState = this.qrStates.get(sessionId);
-      if (qrState && qrState.active) {
-        qrState.active = false;
-        this.emit('qr:expired', { sessionId });
-      }
-    }, 60000);
-
-    // If QR already available, return it
     if (session.qr) {
-      const qrState = this.qrStates.get(sessionId);
-      qrState.qr = session.qr;
-
       return {
         status: 'qr',
         qr: session.qr,
-        expires_in: 60,
-        expires_at: new Date(Date.now() + 60000).toISOString(),
+        expires_in: this.getQRTimeRemaining(session),
+        expires_at: new Date(session.qrExpiresAt).toISOString(),
         instructions: [
           '1. Open WhatsApp on your phone',
           '2. Go to Settings → Linked Devices',
           '3. Tap "Link a Device"',
-          '4. Scan this QR code within 60 seconds',
+          '4. Scan this QR code before it expires',
         ],
       };
     }
 
-    // Wait for QR with timeout
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error('QR generation timeout'));
-      }, 10000);
-
-      const qrHandler = (qr) => {
-        clearTimeout(timeout);
-
-        const qrState = this.qrStates.get(sessionId);
-        if (qrState) {
-          qrState.qr = qr;
-        }
-
-        resolve({
-          status: 'qr',
-          qr,
-          expires_in: 60,
-          expires_at: new Date(Date.now() + 60000).toISOString(),
-          instructions: [
-            '1. Open WhatsApp on your phone',
-            '2. Go to Settings → Linked Devices',
-            '3. Tap "Link a Device"',
-            '4. Scan this QR code within 60 seconds',
-          ],
-        });
-      };
-
-      session.client.once('qr', qrHandler);
-    });
+    return {
+      status: session.status,
+      message: 'No QR code yet. Send this request again in a few seconds.',
+    };
   }
 
   // Replace existing session
@@ -317,8 +290,9 @@ export class SessionManager extends EventEmitter {
       sessionId,
       status: session.status,
       info: session.info,
-      qrActive: this.isQRActive(sessionId),
-      qrTimeRemaining: this.getQRTimeRemaining(sessionId),
+      error: session.error,
+      qrActive: this.getQRTimeRemaining(session) > 0,
+      qrTimeRemaining: this.getQRTimeRemaining(session),
       createdAt: session.createdAt,
       replacedAt: session.replacedAt,
     };
@@ -411,7 +385,6 @@ export class SessionManager extends EventEmitter {
     }
 
     this.sessions.delete(sessionId);
-    this.qrStates.delete(sessionId);
   }
 
   // Get all sessions (both in memory and on disk)
@@ -475,6 +448,7 @@ export class SessionManager extends EventEmitter {
       console.log(`QR received for session ${sessionId}`);
       session.status = 'qr';
       session.qr = qr;
+      session.qrExpiresAt = Date.now() + QR_LIFETIME_MS;
       this.emit('session:qr', { sessionId, qr });
     });
 
@@ -483,13 +457,6 @@ export class SessionManager extends EventEmitter {
       console.log(`Session ${sessionId} authenticated`);
       session.status = 'authenticated';
       session.qr = null;
-
-      // Clear QR state
-      const qrState = this.qrStates.get(sessionId);
-      if (qrState) {
-        qrState.active = false;
-      }
-
       this.emit('session:authenticated', { sessionId });
     });
 
@@ -514,9 +481,7 @@ export class SessionManager extends EventEmitter {
       console.log(`Session ${sessionId} disconnected:`, reason);
       session.status = 'disconnected';
       session.disconnectReason = reason;
-
-      // Clear QR state
-      this.qrStates.delete(sessionId);
+      session.qr = null;
 
       // Handle different disconnect reasons
       if (reason === 'LOGOUT') {

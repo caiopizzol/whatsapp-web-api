@@ -105,7 +105,7 @@ curl -H "Authorization: Bearer YOUR_TOKEN" \
   http://localhost:3000/sessions/my-session/qr
 ```
 
-Scan the QR code with WhatsApp on your phone.
+Scan the QR code with WhatsApp on your phone. If Chromium is still starting, the response is `202` without a code, so send the request again after a few seconds.
 
 ### 3. Send Messages
 
@@ -156,7 +156,7 @@ curl -X POST http://localhost:3000/sessions/my-session/messages \
 | -------- | ----------- |
 | `POST /sessions` | Create session |
 | `GET /sessions/{id}` | Session status |
-| `GET /sessions/{id}/qr` | QR code (60s timeout) |
+| `GET /sessions/{id}/qr` | Current QR code, or `202` while there is none yet |
 | `POST /sessions/{id}/messages` | Send message (text or media) |
 | `POST /sessions/{id}/verify/send` | Send verification code **NEW** |
 | `POST /sessions/{id}/verify/check` | Verify code **NEW** |
@@ -172,7 +172,7 @@ curl -X POST http://localhost:3000/sessions/my-session/messages \
 ## ⚠️ Limitations
 
 - **Resource intensive** (~512MB RAM for Chromium)
-- **QR timeout**: 1 per 60 seconds per session
+- **QR timeout**: a code expires after 60 seconds, and the next request starts a new one
 - **Unofficial**: WhatsApp doesn't support bots on personal accounts
 - **Rate limiting**: Implement in your gateway
 
