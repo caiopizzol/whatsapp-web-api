@@ -2,8 +2,8 @@
 
 export function validateRequest(req, res, next) {
   // Add JSON response helper
-  res.json = function (data, status = 200) {
-    res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.json = function (data) {
+    res.writeHead(res.statusCode, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(data));
   };
 

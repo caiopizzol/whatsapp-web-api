@@ -34,7 +34,7 @@ Keep it simple. This service does one thing: send WhatsApp messages through ONE 
 1. Make your changes
 2. Run linting: `npm run lint`
 3. Run formatting: `npm run format`
-4. Test manually (automated tests coming soon)
+4. Run the tests: `npm test`
 5. Commit with clear message
 6. Push and create PR
 
@@ -127,12 +127,11 @@ if (!isValid) throw new Error('Invalid phone');
 
 ## Testing
 
-Currently manual testing. Future automated testing should be:
+`npm test` starts the real server with whatsapp-web.js replaced by a small stub, so it needs no browser or account. `npm run test:integration` runs against a server you started, using `API_URL` and `AUTH_TOKEN`.
 
 - Simple integration tests
 - No complex mocking
-- Real WhatsApp service tests (with test numbers)
-- Always test with real resource monitoring (Puppeteer is heavy)
+- Test changes to WhatsApp behavior by hand with a test number
 
 ## Need Help?
 
