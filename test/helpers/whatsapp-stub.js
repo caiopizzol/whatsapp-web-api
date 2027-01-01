@@ -1,7 +1,7 @@
 // whatsapp-stub.js - Stands in for whatsapp-web.js so tests need no browser or WhatsApp account.
 // The session ID picks the behavior: "ready*" authenticates, "slow-qr" shows its QR after 11 seconds,
 // "expired-qr" disconnects its first client as an unscanned QR does, "no-browser" fails to launch,
-// and any other ID shows a QR at once.
+// and any other valid ID shows a QR at once. An invalid ID is rejected, as the library does.
 
 import { EventEmitter } from 'events';
 import { mkdirSync } from 'fs';
