@@ -98,7 +98,7 @@ curl -X POST http://localhost:3000/sessions \
   -d '{}'
 ```
 
-Session IDs can contain letters, digits, hyphens and underscores. Each login is stored in the mounted volume, so it survives a container restart.
+Session IDs can contain letters, digits, hyphens and underscores. Each login is stored in the mounted volume, so it survives a container restart until you delete the session. If WhatsApp cannot be reached during a delete, the login is still removed, but you need to remove the linked device on the phone.
 
 ### 2. Get QR Code
 
@@ -162,7 +162,7 @@ curl -X POST http://localhost:3000/sessions/my-session/messages \
 | `POST /sessions/{id}/messages` | Send message (text or media) |
 | `POST /sessions/{id}/verify/send` | Send verification code **NEW** |
 | `POST /sessions/{id}/verify/check` | Verify code **NEW** |
-| `DELETE /sessions/{id}` | Delete session |
+| `DELETE /sessions/{id}` | Unlink the device and delete its stored login |
 | `GET /health` | Service status |
 
 ## Resource Requirements

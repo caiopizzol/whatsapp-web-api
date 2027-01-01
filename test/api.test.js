@@ -1,11 +1,19 @@
 // api.test.js - Tests the real server over HTTP with whatsapp-web.js stubbed
 
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { startServer } from './helpers/server.js';
 
 const PHONE = '5511999887766';
 let server;
+
+const isOnDisk = (sessionId) => existsSync(join(server.authDir, `session-${sessionId}`));
 
 before(async () => {
   server = await startServer();
@@ -121,4 +129,67 @@ test('a browser that fails to launch is reported', async () => {
 test('a QR code for a missing session returns 404', async () => {
   const { status } = await server.request('GET', '/sessions/missing/qr');
   assert.equal(status, 404);
+});
+
+test('deleting a ready session unlinks the device and removes its login', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'ready-delete' });
+  await server.waitForStatus('ready-delete', 'ready');
+  assert.equal(isOnDisk('ready-delete'), true);
+
+  const deleted = await server.request('DELETE', '/sessions/ready-delete');
+  assert.equal(deleted.status, 204);
+  assert.match(server.output(), /logout ready-delete/);
+  assert.equal(isOnDisk('ready-delete'), false);
+
+  const { status } = await server.request('GET', '/sessions/ready-delete');
+  assert.equal(status, 404);
+});
+
+test('a login is removed even if the logout never finishes', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'ready-offline' });
+  await server.waitForStatus('ready-offline', 'ready');
+
+  const { status } = await server.request('DELETE', '/sessions/ready-offline');
+  assert.equal(status, 204);
+  assert.equal(isOnDisk('ready-offline'), false);
+});
+
+test('a session that is only on disk can be deleted', async () => {
+  await mkdir(join(server.authDir, 'session-ready-disk'));
+
+  const { status } = await server.request('DELETE', '/sessions/ready-disk');
+  assert.equal(status, 204);
+  assert.match(server.output(), /logout ready-disk/);
+  assert.equal(isOnDisk('ready-disk'), false);
+});
+
+test('a session deleted while its browser is launching does not come back', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'launching' });
+  await server.request('DELETE', '/sessions/launching');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  const { status } = await server.request('GET', '/sessions/launching');
+  assert.equal(status, 404);
+});
+
+test('deleting a missing session returns 404', async () => {
+  const { status } = await server.request('DELETE', '/sessions/missing');
+  assert.equal(status, 404);
+});
+
+test('replacing a session keeps its login', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'ready-replace' });
+  await server.waitForStatus('ready-replace', 'ready');
+
+  const { status } = await server.request('PUT', '/sessions/ready-replace', {});
+  assert.equal(status, 200);
+  assert.doesNotMatch(server.output(), /logout ready-replace/);
+  assert.equal(isOnDisk('ready-replace'), true);
+});
+
+test('the integration script passes', async () => {
+  const script = fileURLToPath(new URL('./integration.js', import.meta.url));
+  await promisify(execFile)(process.execPath, [script], {
+    env: { ...process.env, API_URL: server.url, AUTH_TOKEN: server.token },
+  });
 });
