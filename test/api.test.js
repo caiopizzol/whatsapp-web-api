@@ -211,6 +211,19 @@ test('requests for a QR code or another delete wait for a running delete', async
   assert.equal(isOnDisk('ready-busy'), false);
 });
 
+test('deleting a session while it restarts does not leave a new one running', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'expired-qr-deleted' });
+  await server.waitForStatus('expired-qr-deleted', 'disconnected');
+
+  const restarting = server.request('GET', '/sessions/expired-qr-deleted/qr');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const deleted = await server.request('DELETE', '/sessions/expired-qr-deleted');
+
+  assert.equal(deleted.status, 204);
+  assert.equal((await restarting).status, 404);
+  assert.equal(isOnDisk('expired-qr-deleted'), false);
+});
+
 test('a session replaced during a delete starts after it', async () => {
   await server.request('POST', '/sessions', { sessionId: 'ready-swap' });
   await server.waitForStatus('ready-swap', 'ready');

@@ -1,6 +1,6 @@
 // whatsapp-stub.js - Stands in for whatsapp-web.js so tests need no browser or WhatsApp account.
 // The session ID picks the behavior: "ready*" authenticates, "slow-qr" shows its QR after 11 seconds,
-// "expired-qr" disconnects its first client as an unscanned QR does, "ready-offline" never finishes
+// "expired-qr*" disconnects its first client as an unscanned QR does, "ready-offline" never finishes
 // logging out, "no-browser" fails to launch, "no-browser-slow" fails after 300 ms, and any other ID
 // shows a QR at once.
 
@@ -48,7 +48,7 @@ class Client extends EventEmitter {
       this.emit('ready');
     } else {
       this.emit('qr', `stub-qr-${this.number}`);
-      if (this.auth.clientId === 'expired-qr' && this.number === 1) {
+      if (this.auth.clientId.startsWith('expired-qr') && this.number === 1) {
         this.emit('disconnected', 'Max qrcode retries reached');
       }
     }

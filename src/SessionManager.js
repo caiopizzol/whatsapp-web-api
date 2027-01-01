@@ -172,8 +172,8 @@ export class SessionManager extends EventEmitter {
       await session.client.destroy().catch(() => {});
     }
 
-    // Skip if the session was deleted or replaced while its browser closed
-    if (this.sessions.get(session.id) === session) {
+    // Skip if the session is being deleted or replaced, or already was
+    if (!session.closing && this.sessions.get(session.id) === session) {
       this.sessions.delete(session.id);
       await this.createSession(session.id);
     }
@@ -198,6 +198,7 @@ export class SessionManager extends EventEmitter {
     if (session.status === 'disconnected') {
       session.restart ||= this.restartSession(session);
       await session.restart;
+      await this.waitForDeletion(sessionId);
       session = this.sessions.get(sessionId);
 
       if (!session) {
@@ -442,6 +443,7 @@ export class SessionManager extends EventEmitter {
 
   // Close a session's browser
   async closeClient(session) {
+    session.closing = true;
     try {
       if (session.client) {
         await session.client.destroy();
