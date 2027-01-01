@@ -406,7 +406,8 @@ export class SessionManager extends EventEmitter {
       await this.waitForStart(session, DELETE_WAIT_MS);
     }
 
-    if (session.status === 'ready') {
+    // The page can often log out before the session is ready
+    if (['authenticated', 'ready'].includes(session.status)) {
       try {
         // On logout the library recreates the directory and reloads a page that is being closed
         session.client.pupPage.removeAllListeners('framenavigated');
