@@ -157,6 +157,21 @@ export class SessionManager extends EventEmitter {
     });
   }
 
+  // Close a disconnected session and start it again
+  async restartSession(session) {
+    console.log(`Restarting disconnected session ${session.id}`);
+
+    if (session.client) {
+      await session.client.destroy().catch(() => {});
+    }
+
+    // Skip if the session was deleted or replaced while its browser closed
+    if (this.sessions.get(session.id) === session) {
+      this.sessions.delete(session.id);
+      await this.createSession(session.id);
+    }
+  }
+
   // Get the current QR code, or the session status while there is none
   async getQR(sessionId) {
     let session = this.sessions.get(sessionId);
@@ -171,19 +186,15 @@ export class SessionManager extends EventEmitter {
       throw new Error('Session not found');
     }
 
-    // Restart if disconnected (QR expired)
+    // Restart if disconnected (QR expired), once for all requests that arrive meanwhile
     if (session.status === 'disconnected') {
-      console.log(`Restarting disconnected session ${sessionId}`);
-
-      // Clean up old session
-      if (session.client) {
-        await session.client.destroy().catch(() => {});
-      }
-      this.sessions.delete(sessionId);
-
-      // Create fresh session
-      await this.createSession(sessionId);
+      session.restart ||= this.restartSession(session);
+      await session.restart;
       session = this.sessions.get(sessionId);
+
+      if (!session) {
+        throw new Error('Session not found');
+      }
     }
 
     await this.waitForQR(session);

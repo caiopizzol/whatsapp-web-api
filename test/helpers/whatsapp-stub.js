@@ -1,10 +1,13 @@
 // whatsapp-stub.js - Stands in for whatsapp-web.js so tests need no browser or WhatsApp account.
 // The session ID picks the behavior: "ready*" authenticates, "slow-qr" shows its QR after 11 seconds,
-// "no-browser" fails to launch, and any other ID shows a QR at once.
+// "expired-qr" disconnects its first client as an unscanned QR does, "no-browser" fails to launch,
+// and any other ID shows a QR at once.
 
 import { EventEmitter } from 'events';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
+
+const clientCounts = new Map();
 
 class LocalAuth {
   constructor({ clientId, dataPath }) {
@@ -17,6 +20,8 @@ class Client extends EventEmitter {
   constructor({ authStrategy }) {
     super();
     this.auth = authStrategy;
+    this.number = (clientCounts.get(authStrategy.clientId) || 0) + 1;
+    clientCounts.set(authStrategy.clientId, this.number);
   }
 
   async initialize() {
@@ -33,7 +38,10 @@ class Client extends EventEmitter {
       this.emit('authenticated');
       this.emit('ready');
     } else {
-      this.emit('qr', 'stub-qr-1');
+      this.emit('qr', `stub-qr-${this.number}`);
+      if (this.auth.clientId === 'expired-qr' && this.number === 1) {
+        this.emit('disconnected', 'Max qrcode retries reached');
+      }
     }
   }
 
@@ -44,6 +52,7 @@ class Client extends EventEmitter {
 
   async destroy() {
     clearTimeout(this.timer);
+    await new Promise((resolve) => setTimeout(resolve, 100)); // Closing a browser takes time
   }
 }
 

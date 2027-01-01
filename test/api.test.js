@@ -77,6 +77,24 @@ test('a QR code can be requested again until it expires', async () => {
   assert.equal(second.body.expires_at, first.body.expires_at);
 });
 
+test('requests after a QR expires share one new QR', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'expired-qr' });
+  await server.waitForStatus('expired-qr', 'disconnected');
+
+  const responses = await Promise.all([
+    server.request('GET', '/sessions/expired-qr/qr'),
+    server.request('GET', '/sessions/expired-qr/qr'),
+  ]);
+
+  assert.deepEqual(
+    responses.map(({ status, body }) => [status, body.qr]),
+    [
+      [200, 'stub-qr-2'],
+      [200, 'stub-qr-2'],
+    ]
+  );
+});
+
 test('a slow first QR returns 202 and is available on a later request', async () => {
   await server.request('POST', '/sessions', { sessionId: 'slow-qr' });
 
