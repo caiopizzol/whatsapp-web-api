@@ -70,7 +70,7 @@ async function testQRGeneration(client) {
 
   // Get QR, asking again while the browser is still starting
   let first = await client.getQR(sessionId);
-  while (first.status === 'initializing') {
+  for (let attempt = 0; first.status === 'initializing' && attempt < 12; attempt++) {
     first = await client.getQR(sessionId);
   }
   assert(first.status === 'qr', 'Should return a QR code');
