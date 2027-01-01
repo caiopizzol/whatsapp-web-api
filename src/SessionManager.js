@@ -9,6 +9,33 @@ import { join } from 'path';
 // Get MessageMedia from the same package
 const MessageMedia = pkg.MessageMedia || pkg.default?.MessageMedia;
 
+const LAUNCH_WAIT_MS = 65000; // A browser gets 30 seconds to start and 30 more to open its first page
+
+// The library cannot close a browser that is still launching, so wait for the launch first
+class SessionClient extends Client {
+  async initialize() {
+    this.initializing = true;
+    try {
+      await super.initialize();
+    } finally {
+      this.initializing = false;
+    }
+  }
+
+  async destroy() {
+    const deadline = Date.now() + LAUNCH_WAIT_MS;
+    while (this.initializing && !this.pupBrowser && Date.now() < deadline) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    // There is nothing to close if the launch failed
+    if (this.initializing || this.pupBrowser) {
+      await super.destroy();
+    }
+  }
+}
+
 const QR_LIFETIME_MS = 60000;
 const QR_WAIT_MS = 10000; // How long a request waits for the first QR
 
@@ -35,7 +62,7 @@ export class SessionManager extends EventEmitter {
     console.log(`Loading session ${sessionId} from disk`);
 
     // Create the client first: it rejects an invalid ID, which must not be stored
-    const client = new Client({
+    const client = new SessionClient({
       authStrategy: new LocalAuth({
         clientId: sessionId,
         dataPath: this.AUTH_DIR,
@@ -92,7 +119,7 @@ export class SessionManager extends EventEmitter {
     }
 
     // Create the client first: it rejects an invalid ID, which must not be stored
-    const client = new Client({
+    const client = new SessionClient({
       authStrategy: new LocalAuth({
         clientId: sessionId,
         dataPath: this.AUTH_DIR,
@@ -162,7 +189,7 @@ export class SessionManager extends EventEmitter {
     }
 
     // Skip if the session was deleted or replaced while its browser closed
-    if (this.sessions.get(session.id) === session) {
+    if (!session.closing && this.sessions.get(session.id) === session) {
       this.sessions.delete(session.id);
       await this.createSession(session.id);
     }
@@ -372,6 +399,8 @@ export class SessionManager extends EventEmitter {
       throw new Error('Session not found');
     }
 
+    session.closing = true; // Keeps a pending restart from opening another browser
+
     try {
       if (session.client) {
         await session.client.destroy();
@@ -380,7 +409,10 @@ export class SessionManager extends EventEmitter {
       console.error(`Error destroying session ${sessionId}:`, error);
     }
 
-    this.sessions.delete(sessionId);
+    // Keep a session that was created under this ID while the browser closed
+    if (this.sessions.get(sessionId) === session) {
+      this.sessions.delete(sessionId);
+    }
   }
 
   // Get all sessions (both in memory and on disk)
