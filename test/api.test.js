@@ -80,7 +80,7 @@ test('deleting a session closes a browser that is still launching', async () => 
 
   const { status } = await server.request('DELETE', '/sessions/slow-browser-deleted');
   assert.equal(status, 204);
-  await server.waitForOutput(/opened slow-browser-deleted\n[^]*closed slow-browser-deleted\n/);
+  await server.waitForOutput(/opened slow-browser-deleted 1\n[^]*closed slow-browser-deleted 1\n/);
 });
 
 test('replacing a session closes a launching browser before it opens another', async () => {
@@ -90,11 +90,11 @@ test('replacing a session closes a launching browser before it opens another', a
   assert.equal(status, 200);
   await server.waitForStatus('slow-browser-replaced', 'qr');
 
-  const events = server.output().match(/(opened|closed) slow-browser-replaced/g);
+  const events = server.output().match(/(opened|closed) slow-browser-replaced \d/g);
   assert.deepEqual(events, [
-    'opened slow-browser-replaced',
-    'closed slow-browser-replaced',
-    'opened slow-browser-replaced',
+    'opened slow-browser-replaced 1',
+    'closed slow-browser-replaced 1',
+    'opened slow-browser-replaced 2',
   ]);
 });
 
@@ -135,6 +135,20 @@ test('requests after a QR expires share one new QR', async () => {
       [200, 'stub-qr-2'],
     ]
   );
+});
+
+test('deleting a session while it restarts does not open another browser', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'expired-qr-deleted' });
+  await server.waitForStatus('expired-qr-deleted', 'disconnected');
+
+  const [qr, deleted] = await Promise.all([
+    server.request('GET', '/sessions/expired-qr-deleted/qr'),
+    server.request('DELETE', '/sessions/expired-qr-deleted'),
+  ]);
+
+  assert.equal(deleted.status, 204);
+  assert.equal(qr.body.qr, undefined);
+  assert.doesNotMatch(server.output(), /opened expired-qr-deleted 2/);
 });
 
 test('a slow first QR returns 202 and is available on a later request', async () => {

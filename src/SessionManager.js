@@ -9,7 +9,7 @@ import { join } from 'path';
 // Get MessageMedia from the same package
 const MessageMedia = pkg.MessageMedia || pkg.default?.MessageMedia;
 
-const LAUNCH_WAIT_MS = 35000; // Longer than the 30 seconds a browser gets to launch
+const LAUNCH_WAIT_MS = 65000; // A browser gets 30 seconds to start and 30 more to open its first page
 
 // The library cannot close a browser that is still launching, so wait for the launch first
 class SessionClient extends Client {
@@ -189,7 +189,7 @@ export class SessionManager extends EventEmitter {
     }
 
     // Skip if the session was deleted or replaced while its browser closed
-    if (this.sessions.get(session.id) === session) {
+    if (!session.closing && this.sessions.get(session.id) === session) {
       this.sessions.delete(session.id);
       await this.createSession(session.id);
     }
@@ -399,6 +399,8 @@ export class SessionManager extends EventEmitter {
       throw new Error('Session not found');
     }
 
+    session.closing = true; // Keeps a pending restart from opening another browser
+
     try {
       if (session.client) {
         await session.client.destroy();
@@ -407,7 +409,10 @@ export class SessionManager extends EventEmitter {
       console.error(`Error destroying session ${sessionId}:`, error);
     }
 
-    this.sessions.delete(sessionId);
+    // Keep a session that was created under this ID while the browser closed
+    if (this.sessions.get(sessionId) === session) {
+      this.sessions.delete(sessionId);
+    }
   }
 
   // Get all sessions (both in memory and on disk)

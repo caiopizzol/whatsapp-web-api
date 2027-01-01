@@ -1,6 +1,6 @@
 // whatsapp-stub.js - Stands in for whatsapp-web.js so tests need no browser or WhatsApp account.
 // The session ID picks the behavior: "ready*" authenticates, "slow-qr" shows its QR after 11 seconds,
-// "expired-qr" disconnects its first client as an unscanned QR does, "no-browser" fails to launch,
+// "expired-qr*" disconnects its first client as an unscanned QR does, "no-browser" fails to launch,
 // and any other valid ID shows a QR at once. An invalid ID is rejected, as the library does.
 
 import { EventEmitter } from 'events';
@@ -36,9 +36,9 @@ class Client extends EventEmitter {
     if (this.auth.clientId.startsWith('slow-browser')) {
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    console.log(`[stub] opened ${this.auth.clientId}`);
-    this.pupBrowser = { close: () => console.log(`[stub] closed ${this.auth.clientId}`) };
-    this.pupPage = new EventEmitter();
+    const browser = `${this.auth.clientId} ${this.number}`;
+    console.log(`[stub] opened ${browser}`);
+    this.pupBrowser = { close: () => console.log(`[stub] closed ${browser}`) };
     this.timer = setTimeout(() => this.start(), this.auth.clientId === 'slow-qr' ? 11000 : 50);
   }
 
@@ -49,7 +49,7 @@ class Client extends EventEmitter {
       this.emit('ready');
     } else {
       this.emit('qr', `stub-qr-${this.number}`);
-      if (this.auth.clientId === 'expired-qr' && this.number === 1) {
+      if (this.auth.clientId.startsWith('expired-qr') && this.number === 1) {
         this.emit('disconnected', 'Max qrcode retries reached');
       }
     }
