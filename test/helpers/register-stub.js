@@ -14,3 +14,11 @@ const hooks = `
 `;
 
 register(`data:text/javascript,${encodeURIComponent(hooks)}`);
+
+// Marks both output streams, so a test can tell that everything logged before has arrived
+let marks = 0;
+process.on('SIGUSR2', () => {
+  marks++;
+  console.log(`[stub] mark ${marks}`);
+  console.error(`[stub] mark ${marks}`);
+});

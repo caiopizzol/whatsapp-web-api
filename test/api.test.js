@@ -90,7 +90,7 @@ test('replacing a session closes a launching browser before it opens another', a
   assert.equal(status, 200);
   await server.waitForStatus('slow-browser-replaced', 'qr');
 
-  const events = server.output().match(/(opened|closed) slow-browser-replaced \d/g);
+  const events = (await server.allOutput()).match(/(opened|closed) slow-browser-replaced \d/g);
   assert.deepEqual(events, [
     'opened slow-browser-replaced 1',
     'closed slow-browser-replaced 1',
@@ -103,7 +103,7 @@ test('a session whose browser failed to launch can be deleted', async () => {
 
   const { status } = await server.request('DELETE', '/sessions/no-browser');
   assert.equal(status, 204);
-  assert.doesNotMatch(server.output(), /Error destroying session no-browser/);
+  assert.doesNotMatch(await server.allOutput(), /Error destroying session no-browser/);
 });
 
 test('a QR code can be requested again until it expires', async () => {
@@ -148,7 +148,7 @@ test('deleting a session while it restarts does not open another browser', async
 
   assert.equal(deleted.status, 204);
   assert.equal(qr.body.qr, undefined);
-  assert.doesNotMatch(server.output(), /opened expired-qr-deleted 2/);
+  assert.doesNotMatch(await server.allOutput(), /opened expired-qr-deleted 2/);
 });
 
 test('a slow first QR returns 202 and is available on a later request', async () => {
