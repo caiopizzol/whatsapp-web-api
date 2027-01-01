@@ -1,5 +1,6 @@
 // whatsapp-stub.js - Stands in for whatsapp-web.js so tests need no browser or WhatsApp account.
-// The session ID picks the behavior: IDs starting with "ready" authenticate, all others show a QR.
+// The session ID picks the behavior: "ready*" authenticates, "slow-qr" shows its QR after 11 seconds,
+// "no-browser" fails to launch, and any other ID shows a QR at once.
 
 import { EventEmitter } from 'events';
 import { mkdirSync } from 'fs';
@@ -20,7 +21,10 @@ class Client extends EventEmitter {
 
   async initialize() {
     mkdirSync(this.auth.userDataDir, { recursive: true });
-    this.timer = setTimeout(() => this.start(), 50);
+    if (this.auth.clientId === 'no-browser') {
+      throw new Error('Failed to launch the browser process');
+    }
+    this.timer = setTimeout(() => this.start(), this.auth.clientId === 'slow-qr' ? 11000 : 50);
   }
 
   start() {
