@@ -4,6 +4,7 @@ import pkg from 'whatsapp-web.js';
 const { Client, LocalAuth } = pkg;
 import { EventEmitter } from 'events';
 import { existsSync, readdirSync } from 'fs';
+import { rm } from 'fs/promises';
 import { join } from 'path';
 
 // Get MessageMedia from the same package
@@ -38,6 +39,8 @@ class SessionClient extends Client {
 
 const QR_LIFETIME_MS = 60000;
 const QR_WAIT_MS = 10000; // How long a request waits for the first QR
+const DELETE_WAIT_MS = 35000; // Longer than the 30 seconds Chromium gets to launch
+const LOGOUT_TIMEOUT_MS = 10000;
 
 export class SessionManager extends EventEmitter {
   constructor() {
@@ -47,10 +50,14 @@ export class SessionManager extends EventEmitter {
     this.AUTH_DIR = process.env.AUTH_DIR || './.wwebjs_auth';
   }
 
+  // Get the directory that holds a session's login
+  getSessionPath(sessionId) {
+    return join(this.AUTH_DIR, `session-${sessionId}`);
+  }
+
   // Check if session exists on disk
   sessionExistsOnDisk(sessionId) {
-    const sessionPath = join(this.AUTH_DIR, `session-${sessionId}`);
-    return existsSync(sessionPath);
+    return existsSync(this.getSessionPath(sessionId));
   }
 
   // Load session from disk if it exists
@@ -98,6 +105,8 @@ export class SessionManager extends EventEmitter {
       return session;
     } catch (error) {
       console.error(`Failed to load session ${sessionId} from disk:`, error);
+      session.status = 'error';
+      session.error = error.message;
       this.sessions.delete(sessionId);
       return null;
     }
@@ -160,16 +169,14 @@ export class SessionManager extends EventEmitter {
     };
   }
 
-  // Wait until there is a QR code to return or no reason to expect one
-  waitForQR(session) {
-    const deadline = Date.now() + QR_WAIT_MS;
+  // Wait until the session shows a QR code, is ready or has failed
+  waitForStart(session, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    const settled = ['ready', 'error', 'auth_failure', 'disconnected', 'logged_out'];
 
     return new Promise((resolve) => {
       const check = () => {
-        const done =
-          session.qr || ['ready', 'error', 'auth_failure', 'disconnected'].includes(session.status);
-
-        if (done || Date.now() >= deadline) {
+        if (session.qr || settled.includes(session.status) || Date.now() >= deadline) {
           resolve();
         } else {
           setTimeout(check, 100);
@@ -188,7 +195,7 @@ export class SessionManager extends EventEmitter {
       await session.client.destroy().catch(() => {});
     }
 
-    // Skip if the session was deleted or replaced while its browser closed
+    // Skip if the session is being deleted or replaced, or already was
     if (!session.closing && this.sessions.get(session.id) === session) {
       this.sessions.delete(session.id);
       await this.createSession(session.id);
@@ -197,6 +204,7 @@ export class SessionManager extends EventEmitter {
 
   // Get the current QR code, or the session status while there is none
   async getQR(sessionId) {
+    await this.waitForDeletion(sessionId);
     let session = this.sessions.get(sessionId);
 
     // If not in memory, start it from disk
@@ -213,6 +221,7 @@ export class SessionManager extends EventEmitter {
     if (session.status === 'disconnected') {
       session.restart ||= this.restartSession(session);
       await session.restart;
+      await this.waitForDeletion(sessionId);
       session = this.sessions.get(sessionId);
 
       if (!session) {
@@ -220,7 +229,7 @@ export class SessionManager extends EventEmitter {
       }
     }
 
-    await this.waitForQR(session);
+    await this.waitForStart(session, QR_WAIT_MS);
 
     if (session.status === 'ready') {
       return {
@@ -258,6 +267,7 @@ export class SessionManager extends EventEmitter {
   // Replace existing session
   async replaceSession(sessionId, options = {}) {
     const { preserveState = false } = options;
+    await this.waitForDeletion(sessionId);
 
     // Get existing session
     const existingSession = this.sessions.get(sessionId);
@@ -392,26 +402,82 @@ export class SessionManager extends EventEmitter {
     };
   }
 
-  // Destroy session
+  // Delete session: unlink the device and remove its login from disk
+  async deleteSession(sessionId) {
+    // Unlinking needs a running client, so start one if the session is only on disk
+    if (!this.sessions.has(sessionId) && this.sessionExistsOnDisk(sessionId)) {
+      await this.createSession(sessionId);
+    }
+
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new Error('Session not found');
+    }
+
+    session.deletion ??= this.unlinkAndRemove(session);
+    await session.deletion;
+  }
+
+  // Wait for a running delete, so that a request does not start the session again meanwhile
+  async waitForDeletion(sessionId) {
+    await this.sessions.get(sessionId)?.deletion?.catch(() => {});
+  }
+
+  async unlinkAndRemove(session) {
+    // A browser that is still launching cannot be closed and would write the directory again
+    if (session.client) {
+      await this.waitForStart(session, DELETE_WAIT_MS);
+    }
+
+    // The page can often log out before the session is ready
+    if (['authenticated', 'ready'].includes(session.status)) {
+      try {
+        // On logout the library recreates the directory and reloads a page that is being closed
+        session.client.pupPage.removeAllListeners('framenavigated');
+        await Promise.race([
+          session.client.logout(),
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('Logout timed out')), LOGOUT_TIMEOUT_MS);
+          }),
+        ]);
+      } catch (error) {
+        console.error(`Could not unlink the device for session ${session.id}:`, error);
+      }
+    }
+
+    // Forget the session last, or a request in between would load it from disk again
+    try {
+      await this.closeClient(session);
+      await rm(this.getSessionPath(session.id), { recursive: true, force: true, maxRetries: 4 });
+    } finally {
+      this.sessions.delete(session.id);
+    }
+  }
+
+  // Close session, keeping its login on disk
   async destroySession(sessionId) {
     const session = this.sessions.get(sessionId);
     if (!session) {
       throw new Error('Session not found');
     }
 
-    session.closing = true; // Keeps a pending restart from opening another browser
+    await this.closeClient(session);
 
+    // Keep a session that was created under this ID while the browser closed
+    if (this.sessions.get(sessionId) === session) {
+      this.sessions.delete(sessionId);
+    }
+  }
+
+  // Close a session's browser
+  async closeClient(session) {
+    session.closing = true; // Keeps a pending restart from opening another browser
     try {
       if (session.client) {
         await session.client.destroy();
       }
     } catch (error) {
-      console.error(`Error destroying session ${sessionId}:`, error);
-    }
-
-    // Keep a session that was created under this ID while the browser closed
-    if (this.sessions.get(sessionId) === session) {
-      this.sessions.delete(sessionId);
+      console.error(`Error destroying session ${session.id}:`, error);
     }
   }
 

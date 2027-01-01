@@ -1,7 +1,8 @@
 // whatsapp-stub.js - Stands in for whatsapp-web.js so tests need no browser or WhatsApp account.
 // The session ID picks the behavior: "ready*" authenticates, "slow-qr" shows its QR after 11 seconds,
-// "expired-qr*" disconnects its first client as an unscanned QR does, "no-browser" fails to launch,
-// and any other valid ID shows a QR at once. An invalid ID is rejected, as the library does.
+// "expired-qr*" disconnects its first client as an unscanned QR does, "ready-offline" never finishes
+// logging out, "no-browser" fails to launch, "no-browser-slow" fails after 300 ms, and any other valid
+// ID shows a QR at once. An invalid ID is rejected, as the library does.
 
 import { EventEmitter } from 'events';
 import { mkdirSync } from 'fs';
@@ -28,7 +29,10 @@ class Client extends EventEmitter {
   }
 
   async initialize() {
-    mkdirSync(this.auth.userDataDir, { recursive: true });
+    if (this.auth.clientId === 'no-browser-slow') {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      throw new Error('Failed to launch the browser process');
+    }
     if (this.auth.clientId === 'no-browser') {
       throw new Error('Failed to launch the browser process');
     }
@@ -43,6 +47,8 @@ class Client extends EventEmitter {
   }
 
   start() {
+    mkdirSync(this.auth.userDataDir, { recursive: true });
+    this.pupPage = new EventEmitter();
     if (this.auth.clientId.startsWith('ready')) {
       this.info = { pushname: 'Stub' };
       this.emit('authenticated');
@@ -60,8 +66,21 @@ class Client extends EventEmitter {
     return { id: { _serialized: 'stub-message' } };
   }
 
+  async logout() {
+    console.log(`[stub] logout ${this.auth.clientId}`);
+    if (this.auth.clientId === 'ready-offline') {
+      await new Promise(() => {});
+    }
+    // The real client reports the lost connection before logout finishes
+    this.emit('disconnected', 'UNPAIRED');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
+  // Like the real client, this cannot stop a browser that is still launching
   async destroy() {
-    clearTimeout(this.timer);
+    if (!this.pupBrowser) {
+      throw new Error('No browser to close');
+    }
     await new Promise((resolve) => setTimeout(resolve, 100)); // Closing a browser takes time
     this.pupBrowser.close();
   }

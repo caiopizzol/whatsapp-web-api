@@ -70,15 +70,16 @@ router.put('/sessions/:sessionId', async (req, res) => {
   }
 });
 
-// Destroy session
+// Delete session
 router.delete('/sessions/:sessionId', async (req, res) => {
   const { sessionId } = req.params;
 
   try {
-    await sessionManager.destroySession(sessionId);
+    await sessionManager.deleteSession(sessionId);
     res.status(204).end();
-  } catch {
-    res.status(404).json({ error: 'Session not found' });
+  } catch (error) {
+    const status = error.message === 'Session not found' ? 404 : 500;
+    res.status(status).json({ error: error.message });
   }
 });
 
