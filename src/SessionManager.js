@@ -34,19 +34,7 @@ export class SessionManager extends EventEmitter {
 
     console.log(`Loading session ${sessionId} from disk`);
 
-    // Create session object
-    const session = {
-      id: sessionId,
-      client: null,
-      status: 'initializing',
-      info: null,
-      qr: null,
-      createdAt: new Date(),
-    };
-
-    this.sessions.set(sessionId, session);
-
-    // Initialize client with existing session
+    // Create the client first: it rejects an invalid ID, which must not be stored
     const client = new Client({
       authStrategy: new LocalAuth({
         clientId: sessionId,
@@ -60,7 +48,17 @@ export class SessionManager extends EventEmitter {
       qrMaxRetries: 1, // Important: Only 1 attempt after 60s
     });
 
-    session.client = client;
+    // Create session object
+    const session = {
+      id: sessionId,
+      client,
+      status: 'initializing',
+      info: null,
+      qr: null,
+      createdAt: new Date(),
+    };
+
+    this.sessions.set(sessionId, session);
 
     // Set up event handlers
     this.setupClientEvents(sessionId, client);
@@ -93,18 +91,7 @@ export class SessionManager extends EventEmitter {
       throw new Error('Session already exists');
     }
 
-    const session = {
-      id: sessionId,
-      client: null,
-      status: 'initializing',
-      info: null,
-      qr: null,
-      createdAt: new Date(),
-    };
-
-    this.sessions.set(sessionId, session);
-
-    // Initialize client
+    // Create the client first: it rejects an invalid ID, which must not be stored
     const client = new Client({
       authStrategy: new LocalAuth({
         clientId: sessionId,
@@ -118,7 +105,16 @@ export class SessionManager extends EventEmitter {
       qrMaxRetries: 1, // Important: Only 1 attempt after 60s
     });
 
-    session.client = client;
+    const session = {
+      id: sessionId,
+      client,
+      status: 'initializing',
+      info: null,
+      qr: null,
+      createdAt: new Date(),
+    };
+
+    this.sessions.set(sessionId, session);
 
     // Set up event handlers
     this.setupClientEvents(sessionId, client);

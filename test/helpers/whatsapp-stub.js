@@ -11,6 +11,9 @@ const clientCounts = new Map();
 
 class LocalAuth {
   constructor({ clientId, dataPath }) {
+    if (!/^[-_\w]+$/.test(clientId)) {
+      throw new Error('Invalid clientId');
+    }
     this.clientId = clientId;
     this.userDataDir = join(dataPath, `session-${clientId}`);
   }
