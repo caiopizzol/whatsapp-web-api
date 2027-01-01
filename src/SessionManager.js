@@ -80,6 +80,8 @@ export class SessionManager extends EventEmitter {
       return session;
     } catch (error) {
       console.error(`Failed to load session ${sessionId} from disk:`, error);
+      session.status = 'error';
+      session.error = error.message;
       this.sessions.delete(sessionId);
       return null;
     }
@@ -179,6 +181,7 @@ export class SessionManager extends EventEmitter {
 
   // Get the current QR code, or the session status while there is none
   async getQR(sessionId) {
+    await this.waitForDeletion(sessionId);
     let session = this.sessions.get(sessionId);
 
     // If not in memory, start it from disk
@@ -240,6 +243,7 @@ export class SessionManager extends EventEmitter {
   // Replace existing session
   async replaceSession(sessionId, options = {}) {
     const { preserveState = false } = options;
+    await this.waitForDeletion(sessionId);
 
     // Get existing session
     const existingSession = this.sessions.get(sessionId);
@@ -386,8 +390,20 @@ export class SessionManager extends EventEmitter {
       throw new Error('Session not found');
     }
 
+    session.deletion ??= this.unlinkAndRemove(session);
+    await session.deletion;
+  }
+
+  // Wait for a running delete, so that a request does not start the session again meanwhile
+  async waitForDeletion(sessionId) {
+    await this.sessions.get(sessionId)?.deletion?.catch(() => {});
+  }
+
+  async unlinkAndRemove(session) {
     // A browser that is still launching cannot be closed and would write the directory again
-    await this.waitForStart(session, DELETE_WAIT_MS);
+    if (session.client) {
+      await this.waitForStart(session, DELETE_WAIT_MS);
+    }
 
     if (session.status === 'ready') {
       try {
@@ -400,12 +416,17 @@ export class SessionManager extends EventEmitter {
           }),
         ]);
       } catch (error) {
-        console.error(`Could not unlink the device for session ${sessionId}:`, error);
+        console.error(`Could not unlink the device for session ${session.id}:`, error);
       }
     }
 
-    await this.destroySession(sessionId);
-    await rm(this.getSessionPath(sessionId), { recursive: true, force: true, maxRetries: 4 });
+    // Forget the session last, or a request in between would load it from disk again
+    try {
+      await this.closeClient(session);
+      await rm(this.getSessionPath(session.id), { recursive: true, force: true, maxRetries: 4 });
+    } finally {
+      this.sessions.delete(session.id);
+    }
   }
 
   // Close session, keeping its login on disk
@@ -415,15 +436,19 @@ export class SessionManager extends EventEmitter {
       throw new Error('Session not found');
     }
 
+    await this.closeClient(session);
+    this.sessions.delete(sessionId);
+  }
+
+  // Close a session's browser
+  async closeClient(session) {
     try {
       if (session.client) {
         await session.client.destroy();
       }
     } catch (error) {
-      console.error(`Error destroying session ${sessionId}:`, error);
+      console.error(`Error destroying session ${session.id}:`, error);
     }
-
-    this.sessions.delete(sessionId);
   }
 
   // Get all sessions (both in memory and on disk)

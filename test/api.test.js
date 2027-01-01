@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -170,6 +170,78 @@ test('a session deleted while its browser is launching does not come back', asyn
 
   const { status } = await server.request('GET', '/sessions/launching');
   assert.equal(status, 404);
+});
+
+test('a status request during a delete does not bring the session back', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'polled' });
+  await server.waitForStatus('polled', 'qr');
+  const files = Array.from({ length: 3000 }, (_, i) =>
+    writeFile(join(server.authDir, 'session-polled', String(i)), '')
+  );
+  await Promise.all(files);
+
+  let deleting = true;
+  const deletion = server.request('DELETE', '/sessions/polled').finally(() => {
+    deleting = false;
+  });
+  while (deleting) {
+    await server.request('GET', '/sessions/polled');
+  }
+
+  assert.equal((await deletion).status, 204);
+  assert.equal(isOnDisk('polled'), false);
+  assert.doesNotMatch(server.output(), /Loading session polled from disk/);
+});
+
+test('requests for a QR code or another delete wait for a running delete', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'ready-busy' });
+  await server.waitForStatus('ready-busy', 'ready');
+
+  const deletion = server.request('DELETE', '/sessions/ready-busy');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const [qr, again] = await Promise.all([
+    server.request('GET', '/sessions/ready-busy/qr'),
+    server.request('DELETE', '/sessions/ready-busy'),
+  ]);
+
+  assert.equal((await deletion).status, 204);
+  assert.equal(again.status, 204);
+  assert.equal(qr.status, 404);
+  assert.equal(server.output().split('logout ready-busy').length - 1, 1);
+  assert.equal(isOnDisk('ready-busy'), false);
+});
+
+test('a session replaced during a delete starts after it', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'ready-swap' });
+  await server.waitForStatus('ready-swap', 'ready');
+
+  const deletion = server.request('DELETE', '/sessions/ready-swap');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const replaced = await server.request('PUT', '/sessions/ready-swap', {});
+
+  assert.equal((await deletion).status, 204);
+  assert.equal(replaced.status, 200);
+  await server.waitForStatus('ready-swap', 'ready');
+  assert.equal(isOnDisk('ready-swap'), true);
+});
+
+test('a login is removed when its session fails to load', { timeout: 5000 }, async () => {
+  await mkdir(join(server.authDir, 'session-no-browser-slow'));
+  const loading = server.request('GET', '/sessions/no-browser-slow');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  const { status } = await server.request('DELETE', '/sessions/no-browser-slow');
+  await loading;
+  assert.equal(status, 204);
+  assert.equal(isOnDisk('no-browser-slow'), false);
+});
+
+test('a session with a rejected ID is deleted without waiting', { timeout: 5000 }, async () => {
+  const created = await server.request('POST', '/sessions', { sessionId: 'not.valid' });
+  assert.equal(created.status, 400);
+
+  const { status } = await server.request('DELETE', '/sessions/not.valid');
+  assert.equal(status, 204);
 });
 
 test('deleting a missing session returns 404', async () => {

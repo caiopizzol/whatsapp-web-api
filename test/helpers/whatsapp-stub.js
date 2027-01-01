@@ -1,7 +1,8 @@
 // whatsapp-stub.js - Stands in for whatsapp-web.js so tests need no browser or WhatsApp account.
 // The session ID picks the behavior: "ready*" authenticates, "slow-qr" shows its QR after 11 seconds,
 // "expired-qr" disconnects its first client as an unscanned QR does, "ready-offline" never finishes
-// logging out, "no-browser" fails to launch, and any other ID shows a QR at once.
+// logging out, "no-browser" fails to launch, "no-browser-slow" fails after 300 ms, and any other ID
+// shows a QR at once.
 
 import { EventEmitter } from 'events';
 import { mkdirSync } from 'fs';
@@ -11,6 +12,9 @@ const clientCounts = new Map();
 
 class LocalAuth {
   constructor({ clientId, dataPath }) {
+    if (!/^[-_\w]+$/.test(clientId)) {
+      throw new Error('Invalid clientId');
+    }
     this.clientId = clientId;
     this.userDataDir = join(dataPath, `session-${clientId}`);
   }
@@ -25,6 +29,10 @@ class Client extends EventEmitter {
   }
 
   async initialize() {
+    if (this.auth.clientId === 'no-browser-slow') {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      throw new Error('Failed to launch the browser process');
+    }
     if (this.auth.clientId === 'no-browser') {
       throw new Error('Failed to launch the browser process');
     }
@@ -56,6 +64,9 @@ class Client extends EventEmitter {
     if (this.auth.clientId === 'ready-offline') {
       await new Promise(() => {});
     }
+    // The real client reports the lost connection before logout finishes
+    this.emit('disconnected', 'UNPAIRED');
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
 
   // Like the real client, this cannot stop a browser that is still launching
