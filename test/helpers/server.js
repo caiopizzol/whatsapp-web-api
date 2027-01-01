@@ -30,6 +30,7 @@ export async function startServer() {
   });
 
   let output = '';
+  let marks = 0;
   await new Promise((resolve, reject) => {
     const collect = (chunk) => {
       output += chunk;
@@ -79,6 +80,14 @@ export async function startServer() {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       throw new Error(`The server never logged ${pattern}`);
+    },
+
+    // Everything logged so far, for checking that something was not logged
+    async allOutput() {
+      marks++;
+      child.kill('SIGUSR2');
+      await this.waitForOutput(new RegExp(`mark ${marks}\\n[^]*mark ${marks}\\n`));
+      return output;
     },
 
     async stop() {

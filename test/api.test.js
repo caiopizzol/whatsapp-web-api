@@ -72,6 +72,48 @@ test('creating a session returns 201 and deleting it returns an empty 204', asyn
   assert.deepEqual(deleted, { status: 204, body: null });
 });
 
+test('a rejected session ID is not kept', async () => {
+  const first = await server.request('POST', '/sessions', { sessionId: 'not.allowed' });
+  const second = await server.request('POST', '/sessions', { sessionId: 'not.allowed' });
+
+  assert.deepEqual(first, { status: 400, body: { error: 'Invalid clientId' } });
+  assert.deepEqual(second, first);
+
+  const { status } = await server.request('GET', '/sessions/not.allowed');
+  assert.equal(status, 404);
+});
+
+test('deleting a session closes a browser that is still launching', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'slow-browser-deleted' });
+
+  const { status } = await server.request('DELETE', '/sessions/slow-browser-deleted');
+  assert.equal(status, 204);
+  await server.waitForOutput(/opened slow-browser-deleted 1\n[^]*closed slow-browser-deleted 1\n/);
+});
+
+test('replacing a session closes a launching browser before it opens another', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'slow-browser-replaced' });
+
+  const { status } = await server.request('PUT', '/sessions/slow-browser-replaced', {});
+  assert.equal(status, 200);
+  await server.waitForStatus('slow-browser-replaced', 'qr');
+
+  const events = (await server.allOutput()).match(/(opened|closed) slow-browser-replaced \d/g);
+  assert.deepEqual(events, [
+    'opened slow-browser-replaced 1',
+    'closed slow-browser-replaced 1',
+    'opened slow-browser-replaced 2',
+  ]);
+});
+
+test('a session whose browser failed to launch can be deleted', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'no-browser' });
+
+  const { status } = await server.request('DELETE', '/sessions/no-browser');
+  assert.equal(status, 204);
+  assert.doesNotMatch(await server.allOutput(), /Error destroying session no-browser/);
+});
+
 test('a QR code can be requested again until it expires', async () => {
   await server.request('POST', '/sessions', { sessionId: 'qr' });
 
@@ -101,6 +143,20 @@ test('requests after a QR expires share one new QR', async () => {
       [200, 'stub-qr-2'],
     ]
   );
+});
+
+test('deleting a session while it restarts does not open another browser', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'expired-qr-deleted' });
+  await server.waitForStatus('expired-qr-deleted', 'disconnected');
+
+  const [qr, deleted] = await Promise.all([
+    server.request('GET', '/sessions/expired-qr-deleted/qr'),
+    server.request('DELETE', '/sessions/expired-qr-deleted'),
+  ]);
+
+  assert.equal(deleted.status, 204);
+  assert.equal(qr.body.qr, undefined);
+  assert.doesNotMatch(await server.allOutput(), /opened expired-qr-deleted 2/);
 });
 
 test('a slow first QR returns 202 and is available on a later request', async () => {
@@ -212,16 +268,16 @@ test('requests for a QR code or another delete wait for a running delete', async
 });
 
 test('deleting a session while it restarts does not leave a new one running', async () => {
-  await server.request('POST', '/sessions', { sessionId: 'expired-qr-deleted' });
-  await server.waitForStatus('expired-qr-deleted', 'disconnected');
+  await server.request('POST', '/sessions', { sessionId: 'expired-qr-removed' });
+  await server.waitForStatus('expired-qr-removed', 'disconnected');
 
-  const restarting = server.request('GET', '/sessions/expired-qr-deleted/qr');
+  const restarting = server.request('GET', '/sessions/expired-qr-removed/qr');
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const deleted = await server.request('DELETE', '/sessions/expired-qr-deleted');
+  const deleted = await server.request('DELETE', '/sessions/expired-qr-removed');
 
   assert.equal(deleted.status, 204);
   assert.equal((await restarting).status, 404);
-  assert.equal(isOnDisk('expired-qr-deleted'), false);
+  assert.equal(isOnDisk('expired-qr-removed'), false);
 });
 
 test('a session replaced during a delete starts after it', async () => {
@@ -254,7 +310,7 @@ test('a session with a rejected ID is deleted without waiting', { timeout: 5000 
   assert.equal(created.status, 400);
 
   const { status } = await server.request('DELETE', '/sessions/not.valid');
-  assert.equal(status, 204);
+  assert.equal(status, 404);
 });
 
 test('deleting a missing session returns 404', async () => {

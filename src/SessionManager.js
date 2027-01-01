@@ -10,6 +10,33 @@ import { join } from 'path';
 // Get MessageMedia from the same package
 const MessageMedia = pkg.MessageMedia || pkg.default?.MessageMedia;
 
+const LAUNCH_WAIT_MS = 65000; // A browser gets 30 seconds to start and 30 more to open its first page
+
+// The library cannot close a browser that is still launching, so wait for the launch first
+class SessionClient extends Client {
+  async initialize() {
+    this.initializing = true;
+    try {
+      await super.initialize();
+    } finally {
+      this.initializing = false;
+    }
+  }
+
+  async destroy() {
+    const deadline = Date.now() + LAUNCH_WAIT_MS;
+    while (this.initializing && !this.pupBrowser && Date.now() < deadline) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    // There is nothing to close if the launch failed
+    if (this.initializing || this.pupBrowser) {
+      await super.destroy();
+    }
+  }
+}
+
 const QR_LIFETIME_MS = 60000;
 const QR_WAIT_MS = 10000; // How long a request waits for the first QR
 const DELETE_WAIT_MS = 35000; // Longer than the 30 seconds Chromium gets to launch
@@ -41,20 +68,8 @@ export class SessionManager extends EventEmitter {
 
     console.log(`Loading session ${sessionId} from disk`);
 
-    // Create session object
-    const session = {
-      id: sessionId,
-      client: null,
-      status: 'initializing',
-      info: null,
-      qr: null,
-      createdAt: new Date(),
-    };
-
-    this.sessions.set(sessionId, session);
-
-    // Initialize client with existing session
-    const client = new Client({
+    // Create the client first: it rejects an invalid ID, which must not be stored
+    const client = new SessionClient({
       authStrategy: new LocalAuth({
         clientId: sessionId,
         dataPath: this.AUTH_DIR,
@@ -67,7 +82,17 @@ export class SessionManager extends EventEmitter {
       qrMaxRetries: 1, // Important: Only 1 attempt after 60s
     });
 
-    session.client = client;
+    // Create session object
+    const session = {
+      id: sessionId,
+      client,
+      status: 'initializing',
+      info: null,
+      qr: null,
+      createdAt: new Date(),
+    };
+
+    this.sessions.set(sessionId, session);
 
     // Set up event handlers
     this.setupClientEvents(sessionId, client);
@@ -102,19 +127,8 @@ export class SessionManager extends EventEmitter {
       throw new Error('Session already exists');
     }
 
-    const session = {
-      id: sessionId,
-      client: null,
-      status: 'initializing',
-      info: null,
-      qr: null,
-      createdAt: new Date(),
-    };
-
-    this.sessions.set(sessionId, session);
-
-    // Initialize client
-    const client = new Client({
+    // Create the client first: it rejects an invalid ID, which must not be stored
+    const client = new SessionClient({
       authStrategy: new LocalAuth({
         clientId: sessionId,
         dataPath: this.AUTH_DIR,
@@ -127,7 +141,16 @@ export class SessionManager extends EventEmitter {
       qrMaxRetries: 1, // Important: Only 1 attempt after 60s
     });
 
-    session.client = client;
+    const session = {
+      id: sessionId,
+      client,
+      status: 'initializing',
+      info: null,
+      qr: null,
+      createdAt: new Date(),
+    };
+
+    this.sessions.set(sessionId, session);
 
     // Set up event handlers
     this.setupClientEvents(sessionId, client);
@@ -439,12 +462,16 @@ export class SessionManager extends EventEmitter {
     }
 
     await this.closeClient(session);
-    this.sessions.delete(sessionId);
+
+    // Keep a session that was created under this ID while the browser closed
+    if (this.sessions.get(sessionId) === session) {
+      this.sessions.delete(sessionId);
+    }
   }
 
   // Close a session's browser
   async closeClient(session) {
-    session.closing = true;
+    session.closing = true; // Keeps a pending restart from opening another browser
     try {
       if (session.client) {
         await session.client.destroy();
