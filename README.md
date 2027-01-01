@@ -98,6 +98,8 @@ curl -X POST http://localhost:3000/sessions \
   -d '{}'
 ```
 
+Session IDs can contain letters, digits, hyphens and underscores. Each login is stored in the mounted volume, so it survives a container restart.
+
 ### 2. Get QR Code
 
 ```bash
