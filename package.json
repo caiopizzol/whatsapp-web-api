@@ -15,7 +15,8 @@
     "scripts": {
         "start": "node src/server.js",
         "dev": "node --watch src/server.js",
-        "test": "node test/integration.js",
+        "test": "node --test test/*.test.js",
+        "test:integration": "node test/integration.js",
         "lint": "eslint src lib middleware examples",
         "lint:fix": "eslint src lib middleware examples --fix",
         "format": "prettier --write \"src/**/*.js\" \"lib/**/*.js\" \"middleware/**/*.js\" \"examples/**/*.js\"",

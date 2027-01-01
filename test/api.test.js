@@ -1,0 +1,65 @@
+// api.test.js - Tests the real server over HTTP with whatsapp-web.js stubbed
+
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { startServer } from './helpers/server.js';
+
+const PHONE = '5511999887766';
+let server;
+
+before(async () => {
+  server = await startServer();
+});
+
+after(() => server.stop());
+
+test('checking a code that was never sent returns 410', async () => {
+  const { status, body } = await server.request('POST', '/sessions/none/verify/check', {
+    phone: PHONE,
+    code: '123456',
+  });
+
+  assert.equal(status, 410);
+  assert.equal(body.code, 'CODE_EXPIRED');
+});
+
+test('only the code that was sent is verified', async () => {
+  const path = '/sessions/ready-verify/verify';
+  await server.request('POST', '/sessions', { sessionId: 'ready-verify' });
+  await server.waitForStatus('ready-verify', 'ready');
+
+  const sent = await server.request('POST', `${path}/send`, { phone: PHONE });
+  assert.equal(sent.status, 201);
+  const [, code] = await server.waitForOutput(/verification code is: (\d{6})/);
+
+  const wrong = await server.request('POST', `${path}/check`, { phone: PHONE, code: 'wrong' });
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.body.code, 'INVALID_CODE');
+
+  const right = await server.request('POST', `${path}/check`, { phone: PHONE, code });
+  assert.equal(right.status, 200);
+  assert.equal(right.body.verified, true);
+});
+
+test('a missing session returns 404', async () => {
+  const { status } = await server.request('GET', '/sessions/missing');
+  assert.equal(status, 404);
+});
+
+test('a session that is not ready returns 503 for messages', async () => {
+  await server.request('POST', '/sessions', { sessionId: 'not-ready' });
+
+  const { status } = await server.request('POST', '/sessions/not-ready/messages', {
+    to: PHONE,
+    text: 'Hello',
+  });
+  assert.equal(status, 503);
+});
+
+test('creating a session returns 201 and deleting it returns an empty 204', async () => {
+  const created = await server.request('POST', '/sessions', { sessionId: 'deleted' });
+  assert.equal(created.status, 201);
+
+  const deleted = await server.request('DELETE', '/sessions/deleted');
+  assert.deepEqual(deleted, { status: 204, body: null });
+});

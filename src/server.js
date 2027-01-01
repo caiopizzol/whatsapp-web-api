@@ -84,7 +84,7 @@ router.delete('/sessions/:sessionId', async (req, res) => {
 
   try {
     await sessionManager.destroySession(sessionId);
-    res.status(204).send();
+    res.status(204).end();
   } catch {
     res.status(404).json({ error: 'Session not found' });
   }
