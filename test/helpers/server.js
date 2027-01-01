@@ -69,6 +69,18 @@ export async function startServer() {
       throw new Error(`Session ${sessionId} never became ${status}`);
     },
 
+    // The server's output can arrive after the response it belongs to
+    async waitForOutput(pattern) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const match = output.match(pattern);
+        if (match) {
+          return match;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error(`The server never logged ${pattern}`);
+    },
+
     async stop() {
       child.kill('SIGKILL');
       await once(child, 'exit');

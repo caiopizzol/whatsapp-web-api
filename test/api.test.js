@@ -30,7 +30,7 @@ test('only the code that was sent is verified', async () => {
 
   const sent = await server.request('POST', `${path}/send`, { phone: PHONE });
   assert.equal(sent.status, 201);
-  const code = server.output().match(/verification code is: (\d{6})/)[1];
+  const [, code] = await server.waitForOutput(/verification code is: (\d{6})/);
 
   const wrong = await server.request('POST', `${path}/check`, { phone: PHONE, code: 'wrong' });
   assert.equal(wrong.status, 400);
