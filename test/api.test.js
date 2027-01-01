@@ -64,6 +64,17 @@ test('creating a session returns 201 and deleting it returns an empty 204', asyn
   assert.deepEqual(deleted, { status: 204, body: null });
 });
 
+test('a rejected session ID is not kept', async () => {
+  const first = await server.request('POST', '/sessions', { sessionId: 'not.allowed' });
+  const second = await server.request('POST', '/sessions', { sessionId: 'not.allowed' });
+
+  assert.deepEqual(first, { status: 400, body: { error: 'Invalid clientId' } });
+  assert.deepEqual(second, first);
+
+  const { status } = await server.request('GET', '/sessions/not.allowed');
+  assert.equal(status, 404);
+});
+
 test('a QR code can be requested again until it expires', async () => {
   await server.request('POST', '/sessions', { sessionId: 'qr' });
 
